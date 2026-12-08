@@ -28,7 +28,9 @@ Libraries for Android and Emscripten (WebAssembly) are updated using [gen_libs.s
 | `sqlite3/` | SQLite 3.54.1 |
 | `wavpack/` | libwavpack |
 | `webp/` | libwebp + sharpyuv |
+| `ffmpeg/` | FFmpeg 9.0.2 + libx264，静态库 |
 
 - 目标三元组：`aarch64-linux-ohos`，使用 OpenHarmony SDK 的 clang 交叉编译。
-- HarmonyOS 当前构建不启用 FFmpeg 视频录制和 libwebsockets，因此未包含这两类可选库；Vulkan、zlib、EGL/GLES 使用系统库。
+- FFmpeg 9.0.2 与 libx264 以静态库形式提供（`ffmpeg/harmonyos/libarm64`，头文件复用仓库根 `ffmpeg/include`），供 QmClient 的视频录制/导出使用；libwebsockets 仍未包含。Vulkan、zlib、EGL/GLES 使用系统库。
+- FFmpeg 构建参数：`--enable-static --disable-shared --enable-pic --disable-programs --disable-doc --disable-avdevice --disable-avfilter --disable-network --disable-iconv --disable-sdl2 --disable-vulkan --enable-gpl --enable-libx264`；产物用 `llvm-strip --strip-unneeded` 压缩后再入库。
 - 初始切片整理自 DDNet-Mobile 的 `ddnet-libs/harmonyos/arm64-v8a` 预编译产物，版本以各 `include/harmonyos` 头文件为准。
