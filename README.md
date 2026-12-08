@@ -31,6 +31,7 @@ Libraries for Android and Emscripten (WebAssembly) are updated using [gen_libs.s
 | `ffmpeg/` | FFmpeg 9.0.2 + libx264，静态库 |
 
 - 目标三元组：`aarch64-linux-ohos`，使用 OpenHarmony SDK 的 clang 交叉编译。
+- `sdl/harmonyos/libarm64/libSDL3.so` 在 SDL3 3.4.20 上打了显示模式补丁（`sdl/harmonyos/patches/0001-openharmony-display-modes.patch`）：由 ArkTS 传入 `display.supportedRefreshRates`，补全 `GetDisplayModes` / `SetDisplayMode`，并在 90/270° 旋转时交换宽高。系统合成器仍可能按自身策略保持 120Hz（本机 144 模式存在但 RenderService 未切换）。
 - FFmpeg 9.0.2 与 libx264 以静态库形式提供（`ffmpeg/harmonyos/libarm64`，头文件复用仓库根 `ffmpeg/include`），供 QmClient 的视频录制/导出使用；libwebsockets 仍未包含。Vulkan、zlib、EGL/GLES 使用系统库。
 - FFmpeg 构建参数：`--enable-static --disable-shared --enable-pic --disable-programs --disable-doc --disable-avdevice --disable-avfilter --disable-network --disable-iconv --disable-sdl2 --disable-vulkan --enable-gpl --enable-libx264`；产物用 `llvm-strip --strip-unneeded` 压缩后再入库。
 - 初始切片整理自 DDNet-Mobile 的 `ddnet-libs/harmonyos/arm64-v8a` 预编译产物，版本以各 `include/harmonyos` 头文件为准。
