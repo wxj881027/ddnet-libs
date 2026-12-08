@@ -1,0 +1,161 @@
+--- a/src/video/openharmony/SDL_openharmonyvideo.c
++++ b/src/video/openharmony/SDL_openharmonyvideo.c
+@@ -62,6 +62,27 @@
+ static OH_NativeXComponent *native_xcomponent = NULL;
+ static void *native_window = NULL;
+ 
++// QmClient: OHOS NDK 没有“列出显示模式”的接口，ArkTS 侧把
++// display.supportedRefreshRates 在引擎初始化前传进来，这里按速率拼出模式表。
++static int s_display_refresh_rates[16];
++static int s_num_display_refresh_rates = 0;
++static int s_requested_refresh_rate = 0;
++
++SDL_DECLSPEC void SDL_OpenHarmonySetDisplayRefreshRates(const int *rates, int count)
++{
++    int i;
++    if (count < 0) {
++        count = 0;
++    }
++    if (count > (int)SDL_arraysize(s_display_refresh_rates)) {
++        count = (int)SDL_arraysize(s_display_refresh_rates);
++    }
++    for (i = 0; i < count; ++i) {
++        s_display_refresh_rates[i] = rates[i];
++    }
++    s_num_display_refresh_rates = count;
++}
++
+ void SDL_OpenHarmonyGetNativeWindowPointers(void **xcomponent, void **window)
+ {
+     *xcomponent = (void *) native_xcomponent;
+@@ -88,6 +109,15 @@
+     SDL_assert(native_xcomponent == NULL);  // right now we assume one surface, one window.
+     native_xcomponent = (OH_NativeXComponent *) component;
+     native_window = window;
++
++    // QmClient: 表面晚于 SetDisplayMode 创建时补发一次刷新率请求。
++    if (s_requested_refresh_rate > 0) {
++        OH_NativeXComponent_ExpectedRateRange range;
++        range.min = (int32_t) s_requested_refresh_rate;
++        range.max = (int32_t) s_requested_refresh_rate;
++        range.expected = (int32_t) s_requested_refresh_rate;
++        OH_NativeXComponent_SetExpectedFrameRateRange(native_xcomponent, &range);
++    }
+ }
+ 
+ static bool OPENHARMONY_SuspendScreenSaver(SDL_VideoDevice *_this)
+@@ -95,6 +125,47 @@
+     return SDL_OpenHarmonyChangeScreenSaver(!_this->suspend_screensaver);
+ }
+ 
++static bool OPENHARMONY_GetDisplayModes(SDL_VideoDevice *_this, SDL_VideoDisplay *display)
++{
++    int i;
++    int count = s_num_display_refresh_rates;
++    if (count <= 0) {
++        const int current = (int) (display->desktop_mode.refresh_rate + 0.5f);
++        if (current <= 0) {
++            return true;
++        }
++        s_display_refresh_rates[0] = current;
++        s_num_display_refresh_rates = 1;
++        count = 1;
++    }
++    for (i = 0; i < count; ++i) {
++        SDL_DisplayMode mode = display->desktop_mode;
++        mode.refresh_rate = (float) s_display_refresh_rates[i];
++        if (!SDL_AddFullscreenDisplayMode(display, &mode)) {
++            return false;
++        }
++    }
++    return true;
++}
++
++static bool OPENHARMONY_SetDisplayMode(SDL_VideoDevice *_this, SDL_VideoDisplay *display, SDL_DisplayMode *mode)
++{
++    const int rate = (int) (mode->refresh_rate + 0.5f);
++    s_requested_refresh_rate = rate;
++    if (native_xcomponent == NULL) {
++        return true;  // 表面尚未创建，SDL_OpenHarmonyVideoSurfaceCreated 会补发。
++    }
++    OH_NativeXComponent_ExpectedRateRange range;
++    range.min = (int32_t) rate;
++    range.max = (int32_t) rate;
++    range.expected = (int32_t) rate;
++    if (OH_NativeXComponent_SetExpectedFrameRateRange(native_xcomponent, &range) != 0) {
++        return SDL_SetError("Couldn't request display refresh rate %d", rate);
++    }
++    return true;
++}
++
++
+ static bool OPENHARMONY_VideoInit(SDL_VideoDevice *_this)
+ {
+     SDL_VideoData *videodata = _this->internal;
+@@ -116,17 +187,24 @@
+         return SDL_SetError("Couldn't get default display info");
+     }
+ 
++    const NativeDisplayManager_Rotation rotation = dispinfo->rotation;
++    const NativeDisplayManager_Orientation orientation = dispinfo->orientation;
++
+     SDL_DisplayMode mode;
+     SDL_zero(mode);
+     mode.format = SDL_PIXELFORMAT_BGRA8888;  // !!! FIXME
+-    mode.w = (int) dispinfo->physicalWidth;
+-    mode.h = (int) dispinfo->physicalHeight;
++    // QmClient: 物理宽高是竖屏基准，横屏（90/270°）时逻辑宽高要交换，
++    // 否则全屏模式表会是 1840x2800，和实际 2800x1840 的窗口对不上。
++    if (rotation == DISPLAY_MANAGER_ROTATION_90 || rotation == DISPLAY_MANAGER_ROTATION_270) {
++        mode.w = (int) dispinfo->physicalHeight;
++        mode.h = (int) dispinfo->physicalWidth;
++    } else {
++        mode.w = (int) dispinfo->physicalWidth;
++        mode.h = (int) dispinfo->physicalHeight;
++    }
+     mode.refresh_rate = (float) dispinfo->refreshRate;
+     mode.pixel_density = 1.0f;
+ 
+-    const NativeDisplayManager_Rotation rotation = dispinfo->rotation;
+-    const NativeDisplayManager_Orientation orientation = dispinfo->orientation;
+-
+     OH_NativeDisplayManager_DestroyDisplay(dispinfo);
+ 
+     const SDL_DisplayID displayID = SDL_AddBasicVideoDisplay(&mode);
+@@ -218,6 +296,8 @@
+     // Set the function pointers
+     device->VideoInit = OPENHARMONY_VideoInit;
+     device->VideoQuit = OPENHARMONY_VideoQuit;
++    device->GetDisplayModes = OPENHARMONY_GetDisplayModes;
++    device->SetDisplayMode = OPENHARMONY_SetDisplayMode;
+ 
+     device->CreateSDLWindow = OPENHARMONY_CreateWindow;
+     device->SetWindowTitle = OPENHARMONY_SetWindowTitle;
+--- a/src/video/openharmony/SDL_openharmonyvideo.h
++++ b/src/video/openharmony/SDL_openharmonyvideo.h
+@@ -33,6 +33,15 @@
+ // Get the app's current native window.
+ extern void SDL_OpenHarmonyGetNativeWindowPointers(void **xcomponent, void **window);
+ 
++// QmClient: ArkTS 侧把 display.supportedRefreshRates 传进来，供显示模式枚举使用。
++#ifdef __cplusplus
++extern "C" {
++#endif
++extern SDL_DECLSPEC void SDL_OpenHarmonySetDisplayRefreshRates(const int *rates, int count);
++#ifdef __cplusplus
++}
++#endif
++
+ struct SDL_VideoData
+ {
+     void *oh_pasteboard;
+--- a/src/dynapi/SDL_dynapi.sym
++++ b/src/dynapi/SDL_dynapi.sym
+@@ -1335,6 +1335,7 @@
+     SDL_GetTrayVisible;
+     SDL_ShowTrayMenu;
+     SDL_GetTrayIconRect;
++    SDL_OpenHarmonySetDisplayRefreshRates;
+     # extra symbols go here (don't modify this line)
+   local: *;
+ };
